@@ -49,6 +49,44 @@ TRANSFORM_SHORT = {
     "xor7f": "xor7F", "xor_custom": "xorK", "bcd": "BCD",
 }
 
+# 下拉菜单只放短标签，长说明放到 tooltip，避免 39 项撑成一整屏。
+TRANSFORM_GROUPS = (
+    ("自动 / 原始", (
+        ("auto", "自动尝试（推荐）"),
+        ("raw", "原始值"),
+    )),
+    ("倍乘 / 倍除", (
+        ("mul2", "×2 存储"), ("mul3", "×3 存储"), ("mul4", "×4 存储"),
+        ("mul5", "×5 存储"), ("mul8", "×8 存储"),
+        ("mul10", "×10 存储"), ("mul16", "×16 存储"), ("mul20", "×20 存储"),
+        ("mul50", "×50 存储"), ("mul100", "×100 存储"), ("mul1000", "×1000 存储"),
+        ("div2", "÷2 存储"), ("div3", "÷3 存储"), ("div4", "÷4 存储"),
+        ("div5", "÷5 存储"), ("div10", "÷10 存储"), ("div16", "÷16 存储"),
+        ("div20", "÷20 存储"), ("div50", "÷50 存储"), ("div100", "÷100 存储"),
+        ("div1000", "÷1000 存储"),
+    )),
+    ("偏移", (
+        ("add1", "+1 存储"), ("add10", "+10 存储"), ("add100", "+100 存储"),
+        ("sub1", "-1 存储"), ("sub100", "-100 存储"),
+        ("custom_add", "自定义 +K"),
+    )),
+    ("异或 / 位运算", (
+        ("xor1", "异或 1"), ("xor2", "异或 2"), ("xor7", "异或 7"),
+        ("xor7f", "异或 0x7F"), ("xorff", "异或 0xFF"),
+        ("xor_custom", "自定义异或 K"),
+        ("invert", "按位取反"), ("neg", "取负数"),
+        ("swap16", "16 位字节交换"), ("swap32", "32 位字节序交换"),
+        ("bcd", "BCD 编码"),
+    )),
+)
+
+
+def transform_detail(key: str) -> str:
+    if key == "auto":
+        return "自动尝试常见处理（不知道存储方式时先选它）"
+    t = mem.TRANSFORMS.get(key)
+    return t.label if t else key
+
 
 def muted(text: str) -> QLabel:
     l = label(text)
@@ -291,10 +329,19 @@ class MemoryPage(QWidget):
 
         g.addWidget(QLabel("数值处理"), 2, 0)
         self.transform_box = NoWheelComboBox()
-        self.transform_box.addItem("自动尝试常见处理（不知道存储方式时先选它）", "auto")
-        for key in mem.TRANSFORMS:
-            self.transform_box.addItem(mem.TRANSFORMS[key].label, key)
-        self.transform_box.setMinimumWidth(260)
+        for group_name, items in TRANSFORM_GROUPS:
+            if self.transform_box.count():
+                self.transform_box.insertSeparator(self.transform_box.count())
+            for key, short in items:
+                idx = self.transform_box.count()
+                self.transform_box.addItem(short, key)
+                self.transform_box.setItemData(idx, transform_detail(key), Qt.ToolTipRole)
+        self.transform_box.setCurrentIndex(0)
+        self.transform_box.setMinimumWidth(240)
+        self.transform_box.setMaximumWidth(360)
+        self.transform_box.view().setMaximumHeight(360)
+        self.transform_box.view().setMinimumWidth(280)
+        self.transform_box.setToolTip("不知道存储方式就保持「自动尝试（推荐）」")
         self.transform_box.currentIndexChanged.connect(lambda _: self._on_transform_changed())
         g.addWidget(self.transform_box, 2, 1, 1, 4)
 
@@ -386,7 +433,8 @@ class MemoryPage(QWidget):
         rr.addWidget(self.count_tag)
         rc.body.addWidget(hline())
         self.result_table = ModernTable(headers=["内存地址", "类型", "处理", "实时当前值", "状态"])
-        self.result_table.set_column_ratios([0.21, 0.09, 0.12, 0.22, 0.36])
+        self.result_table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+        self.result_table.set_column_ratios([0.23, 0.10, 0.12, 0.25, 0.30])
         self.result_table.setMinimumHeight(210)
         rc.body.addWidget(self.result_table)
         wr = rc.row(9)
@@ -856,6 +904,7 @@ class MemoryPage(QWidget):
             row_bg = QColor(c["card"] if i % 2 == 0 else c["table_alt"])
             for j, txt in enumerate(cells):
                 it = QTableWidgetItem(txt)
+                it.setTextAlignment(Qt.AlignCenter | Qt.AlignVCenter)
                 it.setBackground(row_bg)
                 if j == 0:
                     it.setData(Qt.UserRole, a)

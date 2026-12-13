@@ -20,10 +20,31 @@ def C(name: str) -> str:
 
 
 class NoWheelComboBox(QComboBox):
-    """滚轮悬停时不切换选项；需要翻页时请点击下拉箭头。"""
+    """滚轮悬停时不切换选项；弹层样式直接挂到 view，避免主题切换后发黑。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._apply_popup_style()
+        self.view().setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
 
     def wheelEvent(self, e: QWheelEvent):
         e.ignore()
+
+    def _apply_popup_style(self):
+        c = palette()
+        self.view().setStyleSheet(f"""
+            QListView {{ background: {c['card']}; color: {c['text']};
+                        border: 1px solid {c['border_strong']}; border-radius: 8px;
+                        padding: 4px; outline: none; }}
+            QListView::item {{ background: transparent; color: {c['text']};
+                              min-height: 26px; padding: 4px 10px; border-radius: 5px; }}
+            QListView::item:hover {{ background: {c['primary_soft']}; color: {c['primary_deep']}; }}
+            QListView::item:selected {{ background: {c['primary']}; color: #FFFFFF; }}
+            QListView::item:disabled {{ color: {c['muted']}; }}
+        """)
+
+    def refresh_theme(self):
+        self._apply_popup_style()
 
 
 class NoWheelDoubleSpinBox(QDoubleSpinBox):

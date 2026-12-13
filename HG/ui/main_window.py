@@ -19,7 +19,8 @@ from ..core.scanner import ParseWorker, ScanWorker
 from ..core.safety import DISCLAIMER
 from .icons import icon
 from .theme import build_qss, palette
-from .widgets.common import Toast, button, icon_button, label, tag
+from .widgets.common import (NoWheelComboBox, Toast, button, icon_button,
+                             label, tag)
 from .pages.home import HomePage
 from .pages.scan import ScanPage
 from .pages.editor import EditorPage
@@ -322,7 +323,11 @@ class MainWindow(QWidget):
             fn = getattr(p, "refresh_theme", None)
             if fn:
                 fn()
+            for combo in p.findChildren(NoWheelComboBox):
+                combo.refresh_theme()
             p.style().polish(p)
+        for combo in self.findChildren(NoWheelComboBox):
+            combo.refresh_theme()
         self.style().polish(self)
         self.toast.show_msg("已切换" + ("深色" if dark else "浅色") + "主题", "ok")
 
