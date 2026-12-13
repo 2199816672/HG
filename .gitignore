@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# HG 本地运行产物
+HG_Backups/
+_hg_*/
+_test_*/
+_shot_*.png
+_chk_*.png
+*.log
+
+# 本地项目数据（非代码）
+.workbuddy/
+
+# 编辑器
+.vscode/
+.idea/

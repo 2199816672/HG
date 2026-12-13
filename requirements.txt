@@ -1,0 +1,8 @@
+PySide6>=6.8
+pefile>=2024.8.26
+PyYAML>=6.0
+Pillow>=10
+construct>=2.10
+
+# 可选：安装后可只读查看 Unity Assets / Bundle 内的字段
+# UnityPy>=1.20
