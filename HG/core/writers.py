@@ -239,7 +239,7 @@ def add_entry(pf: ParsedFile | None, key: str, value, kind: FieldKind,
     if not pf or not pf.path:
         return AddResult(False, "找不到目标文件的解析缓存")
     if pf.parser == "sqlite":
-        return AddResult(False, "SQLite 新增行需要指定表与各列值，请用数据库工具或先编辑现有字段")
+        return AddResult(False, "SQLite 新增行需要指定表与各列值，请先编辑现有字段")
     if pf.parser == "xml":
         return AddResult(False, "XML 追加节点需要指定父节点与结构，HG 不自动插入")
     if pf.parser in ("unity", "unreal", "binary") or not pf.raw_text:

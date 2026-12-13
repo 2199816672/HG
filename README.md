@@ -6,7 +6,7 @@
 
 - 拖入 exe / 游戏目录 → 能力报告：明确哪些能读、能写、哪些只能手工处理。
 - 配置 / 存档编辑：JSON / XML / YAML / INI / TOML / CSV / SQLite / Unity PlayerPrefs。
-- RPG Maker 精确识别与类修改器式编辑（MV / MZ / VX Ace / VX / XP）。
+- RPG Maker 精确识别与可视化编辑（MV / MZ / VX Ace / VX / XP）。
 - 内存扫描：所有类型、未知初值、变化筛选、常见数值变换 / 自动尝试、实时当前值。
 - 写入防护：备份、回读校验、批量写、锁定防回写、只读页临时解除保护。
 - 辅助能力：0~500x 变速（多方案）、指针链、硬件断点调试。

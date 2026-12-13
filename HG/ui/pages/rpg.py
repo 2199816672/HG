@@ -1,4 +1,4 @@
-"""RPG Maker 可视化编辑页：只有精确识别到版本才会出现编辑能力，类似 mtool 的数据页。
+"""RPG Maker 可视化编辑页：只有精确识别到版本才会出现编辑能力。
 
 金币 / 角色 / 变量 / 开关 / 背包五类，带中文名、含义与建议；写入前备份，回读校验。
 不支持或未识别时明确说明原因，不硬凑界面。
@@ -56,7 +56,7 @@ class RpgPage(QWidget):
         hc = QVBoxLayout()
         hc.setSpacing(3)
         hc.addWidget(label("RPG 编辑", "title"))
-        hc.addWidget(label("像 mtool 的数据页那样改金币、等级、变量、开关与背包", "subtitle"))
+        hc.addWidget(label("可视化编辑金币、等级、变量、开关与背包，写入前自动备份并回读校验", "subtitle"))
         head.addLayout(hc, 1)
         self.conf_tag = tag("未识别", "muted")
         head.addWidget(self.conf_tag, 0, Qt.AlignTop)

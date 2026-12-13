@@ -164,7 +164,7 @@ class CapabilityReport:
     elapsed: float = 0.0
     notes: list[str] = field(default_factory=list)
     # --- 面向用户的解释层 ---
-    helper_tools: list[str] = field(default_factory=list)   # 目录内自带的修改器 / 工具
+    helper_tools: list[str] = field(default_factory=list)   # 目录内随游戏附带的辅助程序（内部识别）
     container_info: dict[str, dict] = field(default_factory=dict)  # 资源容器解析结果
     recommended: list[str] = field(default_factory=list)    # 值得优先看的文件
     headline: str = ""            # 一句话结论

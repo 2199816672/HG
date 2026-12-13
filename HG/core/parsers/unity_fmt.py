@@ -1,6 +1,6 @@
 """Unity 资源读取（可选能力）。
 
-UnityPy 是可选依赖；不可用时明确退回手工路径，不伪造界面。
+Unity 资源支持是可选能力；不可用时明确退回手工路径，不伪造界面。
 序列化文件的回写会涉及 PPtr、类型树与压缩表，风险高，因此这里
 一律标记为「只读」，符合 HG「读取覆盖不等于回写覆盖」的能力分级。
 """
@@ -13,8 +13,8 @@ from .base import make_field, read_text
 
 MANUAL_HINT = (
     "Unity 序列化文件的字段回写需要重建类型树与压缩表，HG 不自动改写。"
-    "建议使用 UnityPy 脚本针对具体资源导出/导入，或使用对应游戏的存档编辑器；"
-    "若数值写在 Assembly-CSharp.dll 的 IL 常量里，请用 dnSpy / ILSpy 定位。"
+    "需按具体资源格式做导出导入；若数值写在 Assembly-CSharp.dll 的 IL 常量里，"
+    "需要针对具体游戏做二进制定位。"
 )
 
 
@@ -23,9 +23,9 @@ def parse_unity(path: str) -> ParsedFile:
         import UnityPy  # noqa: F401
     except ImportError:
         return ParsedFile(
-            path, "unity", error="未安装 UnityPy，无法读取 Unity 资源",
+            path, "unity", error="可选 Unity 资源支持未启用，无法读取 Unity 资源",
             capability=Capability.MANUAL, manual_hint=MANUAL_HINT,
-            meta={"manual": True, "optional_dep": "UnityPy"})
+            meta={"manual": True, "optional_dep": "unity_support"})
     try:
         import UnityPy
         env = UnityPy.load(path)

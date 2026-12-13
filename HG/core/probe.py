@@ -29,45 +29,44 @@ SKIP_DIRS = {
 }
 
 GENERIC_MANUAL = (
-    "未发现可自动处理的明文配置或存档结构。可用 Cheat Engine 定位内存数值，"
-    "或寻找该游戏专用的存档编辑器 / 模组工具；HG 不会对未知二进制做猜测性改写。"
+    "未发现可自动处理的明文配置或存档结构。可到「内存修改」页按当前显示值定位运行时数据；"
+    "HG 不会对未知二进制做猜测性改写。"
 )
 
 ENGINE_MANUAL = {
     "Unreal Engine": (
         "Unreal 的数据通常在 .pak / .utoc 容器内，并可能带 AES 加密、Oodle 压缩与索引签名。"
-        "建议用 FModel / UnrealPak（仅限未加密、无签名校验的本地资源）查看，"
-        "再由对应游戏的模组工具替换；HG 不自动提取密钥，也不重建 pak。"
+        "HG 不自动提取密钥、不重建 pak；这类数据需要结合具体游戏格式手工处理。"
     ),
     "Unity (IL2CPP)": (
-        "IL2CPP 的数值多编译进 libil2cpp / GameAssembly.dll，需 Il2CppDumper 之类工具"
-        "结合 global-metadata.dat 定位偏移。HG 只处理外置明文配置，不做 IL 补丁。"
+        "IL2CPP 的数值多编译进 libil2cpp / GameAssembly.dll，需结合 global-metadata.dat "
+        "做二进制分析。HG 只处理外置明文配置，不做 IL 补丁。"
     ),
     "Unity (Mono)": (
-        "数值可能写在 Assembly-CSharp.dll 的 IL 常量里，用 dnSpy / ILSpy 定位后修改；"
-        "Unity 序列化资源可用 UnityPy 脚本按具体资源导出导入。"
+        "数值可能写在 Assembly-CSharp.dll 的 IL 常量里，需要针对具体游戏做二进制定位；"
+        "Unity 序列化资源需按具体资源格式导出导入。HG 只处理外置明文配置。"
     ),
     "PyInstaller": (
-        "可用 pyinstxtractor 解包得到 .pyc，再按 Python 版本反编译或编辑脚本常量；"
-        "Python 3.11+ 的字节码兼容性差异较大。"
+        "脚本被打包为 .pyc，需按 Python 版本对应反编译后编辑脚本常量；"
+        "Python 3.11+ 的字节码兼容性差异较大。HG 不修改打包脚本。"
     ),
-    "GameMaker": "data.win 为 GameMaker 打包数据，建议使用 UndertaleModTool 类工具查看。",
-    "RPG Maker MV": "HG 可解码 www/save/fileN.rpgsave 并编辑金币、角色、变量、开关与背包；加密存档需专用工具。",
-    "RPG Maker MZ": "HG 可解码 www/save/fileN.rmmzsave 并编辑金币、角色、变量、开关与背包；加密存档需专用工具。",
+    "GameMaker": "data.win 为 GameMaker 打包数据，需按具体游戏格式手工分析；HG 不解析该容器。",
+    "RPG Maker MV": "HG 可解码 www/save/fileN.rpgsave 并编辑金币、角色、变量、开关与背包；加密存档需按具体游戏格式手工处理。",
+    "RPG Maker MZ": "HG 可解码 www/save/fileN.rmmzsave 并编辑金币、角色、变量、开关与背包；加密存档需按具体游戏格式手工处理。",
     "RPG Maker VX Ace": "HG 可解析 SaveN.rvdata2（Ruby Marshal）并编辑金币、角色、变量、开关与背包。",
     "RPG Maker VX": "HG 可解析 SaveN.rvdata（Ruby Marshal）并编辑金币、角色、变量与开关。",
     "RPG Maker XP": "HG 可解析 SaveN.rxdata（Ruby Marshal）并编辑金币、角色、变量与开关。",
-    "Godot": ".pck 资源包可用 GDRETools 解包，HG 只处理外置明文配置。",
-    "Ren'Py": "存档在 game/saves 与 persistent，可用 UnRen 或控制台；.rpyc 需反编译工具。",
+    "Godot": ".pck 是资源包，需按具体游戏格式手工处理；HG 只处理外置明文配置。",
+    "Ren'Py": "存档在 game/saves 与 persistent；.rpyc 需按具体游戏格式手工处理。HG 只处理外置明文配置。",
     "PopCap / SexyFramework": (
         "这是《植物大战僵尸》及 PopCap 系游戏的引擎。main.pak 是资源容器（贴图 / 音频 / 字体 / 编译动画），"
         "阳光、金币、冷却、植物伤害等数值硬编码在 exe 或运行时内存里，改 pak 里的文件不会改变这些数值。"
-        "可行路径：使用本目录自带的 PvZ_Tools 修改器，或 Cheat Engine 定位内存数值；"
+        "可行路径：到 HG「内存修改」页按当前显示值扫描定位运行时数值；"
         "HG 只处理外置的明文存档 / 配置。"
     ),
 }
 
-# 目录里自带的第三方修改器 / 工具：识别出来要明确告诉用户，别让人白找
+# 目录里可能随游戏附带的辅助程序：仅内部识别，不在界面点名
 HELPER_PATTERNS = ("tools", "trainer", "modifier", "修改器", "辅助", "cheat",
                    "editor", "patcher", "存档编辑")
 
@@ -268,7 +267,7 @@ def inspect_containers(root: str, names: list[str]) -> dict[str, dict]:
 
 
 def find_helper_tools(root: str, names: list[str]) -> list[str]:
-    """找出游戏目录里自带的修改器 / 编辑器，报告里直接指给用户。"""
+    """找出游戏目录里可能随游戏附带的辅助程序（内部识别用）。"""
     out = []
     for n in names:
         if not n.lower().endswith((".exe", ".bat", ".cmd")):
@@ -295,10 +294,6 @@ def build_why_not(report) -> str:
         parts.append(f"已精确识别为 {report.rpg.label}（置信度 {report.rpg.confidence:.0%}）："
                      "到「RPG 编辑」页可直接改金币、角色等级、变量、开关和背包，"
                      "写入前自动备份并回读校验。" + (report.rpg.note or ""))
-    if report.helper_tools:
-        tools = "、".join(os.path.basename(x) for x in report.helper_tools[:3])
-        parts.append(f"这个目录里自带 {tools}，改这类运行时数值它最省事；"
-                     f"也可用 HG 的「内存修改」页做通用数值定位。不建议与其他工具同时写同一份存档。")
     if not parts:
         parts.append(report.primary_engine.manual_path)
     return "\n".join("· " + p for p in parts)

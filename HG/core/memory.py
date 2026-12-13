@@ -1,6 +1,6 @@
 """本地进程内存数值扫描与写入。
 
-参考 Cheat Engine 的交互模型做了精简实现：进程分类列表、按当前值/未知初值扫描、
+按通用内存扫描流程实现：进程分类列表、按当前值/未知初值扫描、
 多变体一起扫描（所有类型）、可写/可执行/写时拷贝与对齐过滤、再次扫描收敛、写入与锁定。
 另外处理两类常见落差：游戏把数值做变换后存储（例如显示 100、内存里存 200），
 以及数值写入后被游戏逻辑覆盖回原值（多副本 / 只读页 / 高频刷新）。
@@ -420,7 +420,7 @@ class WindowInfo:
 
 @dataclass
 class ScanOptions:
-    """内存扫描过滤条件，对应 CE「内存扫描选项」面板。"""
+    """内存扫描过滤条件。"""
     writable: bool = True
     executable: bool = False
     copy_on_write: bool = False
@@ -492,7 +492,7 @@ _SKIP_WINDOW_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryT
 
 def list_windows(include_invisible: bool = False,
                  path_map: dict[int, str] | None = None) -> list[WindowInfo]:
-    """枚举顶层窗口；CE 的「视窗」/「应用程序」页都基于这里。"""
+    """枚举顶层窗口；用于「视窗」/「应用程序」列表。"""
     if not IS_WINDOWS:
         return []
     out: list[WindowInfo] = []
@@ -539,7 +539,7 @@ def list_windows(include_invisible: bool = False,
 
 
 def list_applications() -> list[ProcessInfo]:
-    """CE「应用程序」页：按进程分组顶层窗口，带窗口标题与数量。"""
+    """按进程分组顶层窗口，带窗口标题与数量。"""
     procs = {p.pid: p for p in list_processes()}
     wins = list_windows(include_invisible=False, path_map={pid: p.path for pid, p in procs.items()})
     groups: dict[int, list[WindowInfo]] = defaultdict(list)
@@ -552,7 +552,7 @@ def list_applications() -> list[ProcessInfo]:
             continue
         main = max(ws, key=lambda w: len(w.title))
         out.append(ProcessInfo(pid, p.name, p.path, main.title, main.hwnd, len(ws)))
-    # 有窗口的优先，再按名称，和 CE 一样的浏览顺序
+    # 有窗口的优先，再按名称，便于浏览
     out.sort(key=lambda p: (0 if p.name.lower() == os.path.basename(p.path or "").lower() else 1,
                             p.name.lower()))
     return out

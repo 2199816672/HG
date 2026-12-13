@@ -227,14 +227,6 @@ class ScanPage(QWidget):
                 chips.addWidget(tag(os.path.basename(p), "green"))
             chips.addStretch()
             insight.body.addLayout(chips)
-        if r.helper_tools:
-            chips2 = QHBoxLayout()
-            chips2.setSpacing(6)
-            chips2.addWidget(label("目录自带工具", "muted"))
-            for t in r.helper_tools[:4]:
-                chips2.addWidget(tag(os.path.basename(t), "purple"))
-            chips2.addStretch()
-            insight.body.addLayout(chips2)
         if r.why_not:
             insight.body.addWidget(hline())
             for line in r.why_not.split("\n"):
