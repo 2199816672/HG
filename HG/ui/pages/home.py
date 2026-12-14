@@ -45,10 +45,10 @@ class HomePage(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }"
-                            "QWidget { background: transparent; }")
+        scroll.setObjectName("PageScroll")
         outer.addWidget(scroll)
         self.content = QWidget()
+        self.content.setObjectName("PageContent")
         scroll.setWidget(self.content)
         self.v = QVBoxLayout(self.content)
         self.v.setContentsMargins(34, 28, 34, 32)

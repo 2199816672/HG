@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, QTimer, Signal, QSize
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush, QWheelEvent
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal, QSize
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QBrush, QWheelEvent
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox,
                                QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSizePolicy, QTableWidget,
+                               QPushButton, QSizePolicy, QSpinBox, QTableWidget,
                                QVBoxLayout, QWidget, QGraphicsDropShadowEffect,
                                QAbstractItemView, QHeaderView)
 
@@ -20,31 +20,151 @@ def C(name: str) -> str:
 
 
 class NoWheelComboBox(QComboBox):
-    """滚轮悬停时不切换选项；弹层样式直接挂到 view，避免主题切换后发黑。"""
+    """滚轮不切换选项；弹层统一着色、单层边框，并始终贴在组合框旁。"""
+
+    MAX_ITEMS = 12          # 最多同时显示 12 项，其余滚动
+    MAX_HEIGHT = 380
+    MAX_WIDTH = 480
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._apply_popup_style()
         self.view().setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
     def wheelEvent(self, e: QWheelEvent):
         e.ignore()
+
+    def showPopup(self):
+        super().showPopup()
+        popup = self._popup_container()
+        if popup is None:
+            return
+        self._paint_popup(popup)
+        self._guard_scrollers(popup)
+        # Qt 私有容器默认关掉 view 的滚动条、改用底部系统滚动提示条；
+        # 这里换回主题化滚动条，长列表也不会出现灰白横线 / 小三角。
+        self.view().setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self._place_popup(popup)
+
+    def eventFilter(self, obj, ev):
+        """系统滚动提示条由 Qt 私有类自绘，隐藏会被重新显示，只能吞掉绘制。"""
+        if (obj is not None and obj is not self
+                and obj.metaObject().className() == "QComboBoxPrivateScroller"
+                and ev.type() == QEvent.Paint):
+            return True
+        return super().eventFilter(obj, ev)
+
+    def _guard_scrollers(self, popup):
+        for ch in popup.findChildren(QWidget):
+            if ch.metaObject().className() != "QComboBoxPrivateScroller":
+                continue
+            ch.installEventFilter(self)
+            ch.setAutoFillBackground(False)
+            ch.setAttribute(Qt.WA_TranslucentBackground, True)
+            ch.setStyleSheet("background: transparent; border: none;")
+            ch.update()
+
+    def _popup_container(self):
+        """弹层容器是独立顶层窗口，只有弹出后才存在，且不会继承主窗口样式。"""
+        view = self.view()
+        popup = view.window()
+        if popup is None or popup is self:
+            return None
+        # 未弹出时 view.window() 是主窗口，绝不能误给它上弹层样式。
+        if popup.metaObject().className() != "QComboBoxPrivateContainer":
+            return None
+        return popup
+
+    def _paint_popup(self, popup):
+        c = palette()
+        # 容器本身必须显式着色：否则它按系统深色绘制，列表周围就出现黑框。
+        # 同时设置 palette + StyledBackground，兼容不认私有类选择器的 Qt/系统主题。
+        pg = popup.palette()
+        pg.setColor(QPalette.Window, QColor(c["card"]))
+        pg.setColor(QPalette.WindowText, QColor(c["text"]))
+        popup.setPalette(pg)
+        popup.setAutoFillBackground(True)
+        popup.setAttribute(Qt.WA_StyledBackground, True)
+        popup.setGraphicsEffect(None)
+        # 只有容器画边框，view 不画，避免出现双层边框与底部多余横线。
+        popup.setStyleSheet(f"""
+            QComboBoxPrivateContainer {{
+                background: {c['card']}; color: {c['text']};
+                border: 1px solid {c['border_strong']};
+                border-radius: 9px; margin: 0px; padding: 0px;
+            }}
+        """)
+
+    def _place_popup(self, popup):
+        """容器默认按全部条目算高度，接近整屏时 Qt 会把弹层甩到屏幕顶部。
+
+        这里把高度压到可控范围后重新定位到组合框正下方（下方不够才向上），
+        修掉「下拉框飘走」，同时不会裁掉最后一项。
+        """
+        view = self.view()
+        row = view.sizeHintForRow(0) if self.count() else 26
+        row = max(24, min(40, row))
+        height = min(self.MAX_HEIGHT, min(self.count(), self.MAX_ITEMS) * row + 12)
+        width = max(self.width(), min(popup.width(), self.MAX_WIDTH))
+
+        # 清掉上一轮可能残留的固定尺寸约束
+        popup.setMinimumSize(0, 0)
+        popup.setMaximumSize(16777215, 16777215)
+
+        bottom = self.mapToGlobal(self.rect().bottomLeft())
+        top = self.mapToGlobal(self.rect().topLeft())
+        scr = QApplication.screenAt(bottom) or QApplication.primaryScreen()
+        area = scr.availableGeometry() if scr else None
+        if area is None:
+            popup.setGeometry(bottom.x(), bottom.y(), width, height)
+            return
+        if bottom.y() + height > area.bottom() and top.y() - height >= area.top():
+            y = top.y() - height
+        else:
+            y = min(bottom.y(), max(area.top(), area.bottom() - height))
+        x = min(max(bottom.x(), area.left()), max(area.left(), area.right() - width))
+        popup.setGeometry(int(x), int(y), int(width), int(height))
+        # 列表铺满容器，避免选中高亮只覆盖半行宽
+        self.view().setMinimumWidth(max(180, width - 6))
 
     def _apply_popup_style(self):
         c = palette()
         self.view().setStyleSheet(f"""
             QListView {{ background: {c['card']}; color: {c['text']};
-                        border: 1px solid {c['border_strong']}; border-radius: 8px;
-                        padding: 4px; outline: none; }}
+                        border: none; border-radius: 0px; padding: 3px 2px;
+                        outline: none; selection-background-color: transparent; }}
             QListView::item {{ background: transparent; color: {c['text']};
-                              min-height: 26px; padding: 4px 10px; border-radius: 5px; }}
-            QListView::item:hover {{ background: {c['primary_soft']}; color: {c['primary_deep']}; }}
-            QListView::item:selected {{ background: {c['primary']}; color: #FFFFFF; }}
+                              min-height: 27px; padding: 4px 12px;
+                              border-radius: 6px; margin: 1px 3px; }}
+            QListView::item:hover {{ background: {c['primary_soft']};
+                                     color: {c['primary_deep']}; }}
+            QListView::item:selected {{ background: {c['primary']};
+                                        color: {c['on_primary_soft']}; }}
             QListView::item:disabled {{ color: {c['muted']}; }}
+            QScrollBar:vertical {{ background: transparent; width: 7px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {c['border_strong']};
+                                          border-radius: 3px; min-height: 32px; }}
+            QScrollBar::handle:vertical:hover {{ background: {c['primary']}; }}
+            QScrollBar:horizontal {{ height: 0px; background: transparent; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px; border: none; background: transparent; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+                background: transparent; }}
         """)
+        popup = self._popup_container()
+        if popup is not None:
+            self._paint_popup(popup)
 
     def refresh_theme(self):
         self._apply_popup_style()
+
+
+class NoWheelSpinBox(QSpinBox):
+    """滚轮悬停时不改数值；滚动设置页不会误改配置。"""
+
+    def wheelEvent(self, e: QWheelEvent):
+        e.ignore()
 
 
 class NoWheelDoubleSpinBox(QDoubleSpinBox):
@@ -60,7 +180,9 @@ def button(text: str = "", icon_name: str = "", variant: str = "",
     if variant:
         b.setProperty("variant", variant)
     if icon_name:
-        b.setIcon(icon(icon_name, C("text_soft"), 17))
+        # 主按钮是渐变底，图标必须跟随渐变上的文字色，否则浅色主题下看不清
+        b.setIcon(icon(icon_name, C("on_primary") if variant == "primary"
+                       else C("text_soft"), 17))
         b.setIconSize(QSize(17, 17))
     if tip:
         b.setToolTip(tip)

@@ -4,11 +4,11 @@ from __future__ import annotations
 import threading
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel,
-                               QProgressBar, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout,
+                               QLabel, QProgressBar, QVBoxLayout)
 
 from ..version import APP_VERSION
-from .theme import palette
+from .theme import build_qss, palette
 from .widgets.common import button, hline
 
 LATER = 0
@@ -41,7 +41,7 @@ class _Base(QDialog):
         super().__init__(parent)
         c = palette()
         self.setMinimumWidth(480)
-        self.setStyleSheet(f"""
+        self.setStyleSheet(build_qss(bool(getattr(QApplication.instance(), "_hg_dark", False))) + f"""
             QDialog {{ background: {c['root']}; }}
             QFrame#upCard {{ background: {c['card']}; border: 1px solid {c['border']};
                              border-radius: 12px; }}

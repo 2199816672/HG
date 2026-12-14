@@ -5,9 +5,9 @@ import os
 import threading
 
 from PySide6.QtCore import Qt, QSize, QThread, Signal, QPoint, QUrl, QTimer
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QDesktopServices
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QDesktopServices
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog,
-                               QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
+                               QHBoxLayout, QLabel,
                                QPushButton, QSizeGrip, QStackedWidget, QVBoxLayout,
                                QWidget, QMessageBox)
 
@@ -44,8 +44,7 @@ class DisclaimerDialog(QDialog):
         c = palette(dark)
         self.setWindowTitle("HG · 使用声明")
         self.setFixedSize(540, 430)
-        self.setStyleSheet(f"QDialog {{ background: {c['root']}; border: 1px solid {c['border']};"
-                           f" border-radius: 14px; }} QLabel {{ color: {c['text']}; }}")
+        # 不设局部样式表：否则会遮蔽全局 QSS，导致主按钮渐变 / 复选框样式失效
         v = QVBoxLayout(self)
         v.setContentsMargins(26, 22, 26, 20)
         v.setSpacing(12)
@@ -160,7 +159,8 @@ class MainWindow(QWidget):
         self.setMinimumSize(900, 580)
         self.setWindowIcon(QIcon(os.path.join(RES, "icon.ico")))
         QApplication.instance()._hg_dark = bool(self.cfg.get("dark", False))
-        self.setStyleSheet(build_qss(self.cfg.get("dark", False)))
+        # 样式表挂在应用级：顶层弹窗也能继承，且不会被页面局部样式遮蔽
+        QApplication.instance().setStyleSheet(build_qss(self.cfg.get("dark", False)))
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(10, 10, 10, 10)
@@ -168,11 +168,8 @@ class MainWindow(QWidget):
         self.root = QWidget()
         self.root.setObjectName("RootCard")
         outer.addWidget(self.root)
-        eff = QGraphicsDropShadowEffect(self.root)
-        eff.setBlurRadius(30)
-        eff.setOffset(0, 6)
-        eff.setColor(QColor(palette(self.cfg.get("dark", False))["shadow"]))
-        self.root.setGraphicsEffect(eff)
+        # 不给 root 挂 QGraphicsDropShadowEffect：它会让内部渐变按钮丢背景、
+        # 让下拉弹层渲染错乱。窗口层次靠 1px 边框 + 透明留白 + 圆角实现。
 
         rv = QVBoxLayout(self.root)
         rv.setContentsMargins(0, 0, 0, 0)
@@ -311,11 +308,8 @@ class MainWindow(QWidget):
         self.cfg["dark"] = bool(dark)
         config.save(self.cfg)
         QApplication.instance()._hg_dark = bool(dark)
-        self.setStyleSheet(build_qss(bool(dark)))
+        QApplication.instance().setStyleSheet(build_qss(bool(dark)))
         c = palette(bool(dark))
-        eff = self.root.graphicsEffect()
-        if isinstance(eff, QGraphicsDropShadowEffect):
-            eff.setColor(QColor(c["shadow"]))
         self.title.refresh_logo()
         for key, text, ico in NAV:
             self.nav_buttons[key].setIcon(icon(ico, c["text_soft"], 18))

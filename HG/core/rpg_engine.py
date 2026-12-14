@@ -76,10 +76,12 @@ def detect_rpg_maker(root: str, names: list[str], exe: str = "") -> RpgEngineInf
     if mz_sys:
         evidence.append("data/System.json")
     if mz_script and mz_sys:
-        save_dir = "www/save" if has("www/data/system.json") else "save"
-        return RpgEngineInfo("MZ", 0.98, evidence, save_dir=save_dir,
+        packaged = has("www/data/system.json")
+        return RpgEngineInfo("MZ", 0.98, evidence,
+                             data_dir="www/data" if packaged else "data",
+                             save_dir="www/save" if packaged else "save",
                              save_ext=".rmmzsave", db_ext=".json",
-                             note="MZ 存档为 Base64(JSON)，本目录可直接读写")
+                             note="MZ 存档多为 zlib(JSON)，本目录可直接读写")
 
     # ---------- MV：rpg_* 脚本 + JSON 数据库 ----------
     mv_script = any(n.endswith("/js/rpg_managers.js") or n == "js/rpg_managers.js"
@@ -94,8 +96,10 @@ def detect_rpg_maker(root: str, names: list[str], exe: str = "") -> RpgEngineInf
         else:
             mv_sys = False
     if mv_script and mv_sys:
-        save_dir = "www/save" if has("www/data/system.json") else "save"
-        return RpgEngineInfo("MV", 0.97, evidence, save_dir=save_dir,
+        packaged = has("www/data/system.json")
+        return RpgEngineInfo("MV", 0.97, evidence,
+                             data_dir="www/data" if packaged else "data",
+                             save_dir="www/save" if packaged else "save",
                              save_ext=".rpgsave", db_ext=".json",
                              note="MV 存档为 LZString 压缩的 JSON，本目录可解码后读写")
 

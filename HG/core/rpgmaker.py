@@ -1,6 +1,7 @@
 """RPG Maker 存档 / 数据库的读取与安全编辑。
 
-MV/MZ：Base64(JSON)（MV 额外 LZString 压缩），保留 JsonEx 的 @ / @c / @r 标记。
+MV/MZ：Base64(JSON)、LZString、zlib(JSON)，以及部分汉化版把 zlib 字节
+按 UTF-8 重新编码后写盘的变体；保留 JsonEx 的 @ / @c / @r 标记。
 XP/VX/VX Ace：Ruby Marshal 4.8，保留对象类、实例变量与引用表。
 写入前由调用方创建备份；这里只做深拷贝 → 改值 → 原子替换，并回读校验。
 """
@@ -11,6 +12,7 @@ import copy
 import gzip
 import json
 import os
+import zlib
 from dataclasses import dataclass, field
 
 from . import ruby_marshal as ruby
@@ -198,7 +200,11 @@ def find_saves(root: str, info: RpgEngineInfo, names: list[str] | None = None) -
                     candidates.add(os.path.abspath(p))
         except OSError:
             pass
-    return sorted(candidates, key=lambda p: (len(os.path.basename(p)), p))
+    # Windows 文件系统大小写不敏感：Save / save 是同一目录，按小写路径去重
+    unique: dict[str, str] = {}
+    for p in candidates:
+        unique.setdefault(os.path.normcase(os.path.normpath(p)), p)
+    return sorted(unique.values(), key=lambda p: (len(os.path.basename(p)), p))
 
 
 # ------------------------------------------------------------------ access
@@ -238,6 +244,33 @@ def resolve(obj, locator: tuple[Seg, ...]):
 
 
 # ------------------------------------------------------------------ save IO
+def _decode_zlib_json(raw: bytes) -> tuple[object, str] | None:
+    """解压 zlib(JSON)，兼容「压缩字节被按 latin-1 读、再按 UTF-8 写盘」的变体。
+
+    部分打包版 / 汉化版用 JS 把二进制当字符串读写，zlib 头仍是 x\\x01，
+    但每个字节被扩成 UTF-8 多字节。先尝试原样解压，再尝试反转这层编码。
+    """
+    candidates = [(raw, "zlib-json")]
+    try:
+        candidates.append((raw.decode("utf-8").encode("latin-1"),
+                           "zlib-json-utf8-recode"))
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        pass
+    for data, encoding in candidates:
+        try:
+            out = zlib.decompress(data)
+        except zlib.error:
+            continue
+        text = out.decode("utf-8-sig", "replace")
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, (dict, list)):
+            return obj, encoding
+    return None
+
+
 def _decode_save(raw: bytes, version: str) -> tuple[object, str]:
     gzipped = raw[:2] == b"\x1f\x8b"
     if gzipped:
@@ -255,6 +288,10 @@ def _decode_save(raw: bytes, version: str) -> tuple[object, str]:
                     return data, encoding
             except Exception:
                 continue
+        # MZ 新存档：zlib(JSON)，可能有 UTF-8 重编码
+        zlib_result = _decode_zlib_json(raw)
+        if zlib_result and isinstance(zlib_result[0], dict):
+            return zlib_result
         # 少数未压缩发布
         try:
             data = json.loads(text)
@@ -277,6 +314,12 @@ def _encode_save(content, version: str, encoding: str) -> bytes:
             return base64.b64encode(text.encode("utf-8"))
         if encoding == "base64-lzstring-json":
             return compress_to_base64(text).encode("ascii")
+        if encoding in ("zlib-json", "zlib-json-utf8-recode"):
+            packed = zlib.compress(text.encode("utf-8"))
+            if encoding == "zlib-json-utf8-recode":
+                # 原样还原写盘方式：latin-1 读字节 → UTF-8 写文件
+                return packed.decode("latin-1").encode("utf-8")
+            return packed
         raise ValueError(f"不支持的存档编码 {encoding}")
     payload = ruby.dumps(content)
     return gzip.compress(payload) if encoding == "marshal-gzip" else payload
@@ -302,9 +345,12 @@ def _fields_js(c: dict, db: RpgDatabase) -> list[RpgField]:
     switches = c.get("switches") or {}
 
     if isinstance(party, dict) and "_gold" in party:
-        out.append(RpgField("gold", "gold", "队伍金币", party["_gold"],
+        used = any(isinstance(v, int) and v > 0 for v in (party.get("_gold"),))
+        out.append(RpgField("gold", "gold", "引擎金币", party["_gold"],
                             (Seg("key", "party"), Seg("key", "_gold")),
-                            meaning="游戏里显示的持有金钱，改完进游戏立刻生效",
+                            meaning=("游戏使用的持有金钱" if used else
+                                     "引擎自带金币字段，当前为 0；很多游戏改用「变量」存真正的钱，"
+                                     "请在「变量」分类里搜「金 / 钱 / 所持」"),
                             advice="常用的起步资金；建议先备份，别一次改得过高",
                             tier="recommended"))
     data = actors.get("_data") if isinstance(actors, dict) else None
@@ -313,18 +359,48 @@ def _fields_js(c: dict, db: RpgDatabase) -> list[RpgField]:
             if not isinstance(actor, dict):
                 continue
             aid = actor.get("_actorId") or i
+            # 存档里的 _name 常被汉化/打包写坏（例如只剩一个全角字符），
+            # 数据库的 Actors.json 才是可靠名字，优先用它。
             title = db.actors.get(aid) or actor.get("_name") or f"角色 {aid}"
             base = (Seg("key", "actors"), Seg("key", "_data"), Seg("index", i))
             for attr, cn, meaning, advice in (
                 ("_level", "等级", "角色等级，影响属性成长与可用技能", "通常 1~99，别超过游戏上限"),
                 ("_hp", "当前 HP", "角色当前生命值", "战斗中也有效，别超过最大 HP 太多"),
                 ("_mp", "当前 MP", "角色当前魔法值", "改成大数值可以少喝蓝药"),
+                ("_tp", "当前 TP", "角色当前额外技能点（TP）", "一般 0~100，取决于游戏设定"),
             ):
                 if attr in actor:
                     out.append(RpgField(f"actor:{aid}:{attr}", "actor", f"{title} · {cn}",
                                         actor[attr], base + (Seg("key", attr),),
                                         meaning=meaning, advice=advice,
                                         tier="recommended" if attr == "_level" else "normal"))
+            # 经验值按职业分桶：_exp 是 {classId: value}
+            exp = actor.get("_exp")
+            if isinstance(exp, dict):
+                for class_id, value in exp.items():
+                    if not isinstance(value, (int, float)):
+                        continue
+                    out.append(RpgField(f"actor:{aid}:exp:{class_id}", "actor",
+                                        f"{title} · 经验值（职业 {class_id}）", value,
+                                        base + (Seg("key", "_exp"), Seg("key", str(class_id))),
+                                        meaning="升到下一级所需的累计经验，改大可直接升级",
+                                        advice="别一次填太大，先按当前等级的合理值试",
+                                        tier="normal"))
+            # 装备槽：_equips 是 [{_dataClass, _itemId}]，填物品数据库编号
+            equips = actor.get("_equips")
+            if isinstance(equips, list):
+                slot_names = ("武器", "盾牌", "头盔", "防具", "饰品")
+                for slot, eq in enumerate(equips):
+                    if not isinstance(eq, dict) or "_itemId" not in eq:
+                        continue
+                    label = slot_names[slot] if slot < len(slot_names) else f"装备 {slot + 1}"
+                    out.append(RpgField(f"actor:{aid}:equip:{slot}", "equip",
+                                        f"{title} · {label}", eq.get("_itemId", 0),
+                                        base + (Seg("key", "_equips"), Seg("index", slot),
+                                                Seg("key", "_itemId")),
+                                        meaning="当前装备的数据库编号，0 表示空",
+                                        advice="先在游戏里穿一件装备存档，照着编号改更保险",
+                                        tier="normal"))
     data = variables.get("_data") if isinstance(variables, dict) else None
     if isinstance(data, list):
         for i, value in enumerate(data):
@@ -333,12 +409,20 @@ def _fields_js(c: dict, db: RpgDatabase) -> list[RpgField]:
             name = db.variables.get(i)
             if not name and value in (0, False, ""):
                 continue
-            out.append(RpgField(f"var:{i}", "variable", name or f"变量 {i}（未命名）", value,
+            # 有些游戏把真正的钱存在命名变量里（如「所持金」），引擎金币字段反而是 0。
+            # 这类变量提到金币分类，用户搜「金币」就能直接找到。
+            money = any(k in (name or "") for k in
+                        ("所持金", "金币", "金钱", "持有金", "Gold", "gold", "money", "Money"))
+            out.append(RpgField(f"var:{i}", "gold" if money else "variable",
+                                name or f"变量 {i}（未命名）", value,
                                 (Seg("key", "variables"), Seg("key", "_data"), Seg("index", i)),
                                 kind="bool" if isinstance(value, bool) else "int",
-                                meaning="剧情 / 任务用的计数器，名称来自游戏数据库",
-                                advice="不确定含义时先在游戏里改变它，再用内存页交叉确认",
-                                tier="recommended" if name else "normal"))
+                                meaning=("名为「%s」的变量，很可能是游戏真正使用的金钱" % name
+                                         if money else "剧情 / 任务用的计数器，名称来自游戏数据库"),
+                                advice=("这就是游戏内显示的钱，改完回存档生效；建议先备份"
+                                        if money else
+                                        "不确定含义时先在游戏里改变它，再用内存页交叉确认"),
+                                tier="recommended"))
     data = switches.get("_data") if isinstance(switches, dict) else None
     if isinstance(data, list):
         for i, value in enumerate(data):
@@ -353,6 +437,66 @@ def _fields_js(c: dict, db: RpgDatabase) -> list[RpgField]:
                                 meaning="剧情开关，控制事件是否触发",
                                 advice="改成 true 前先确认它对应哪段剧情，避免卡关",
                                 tier="recommended" if name else "normal"))
+    # 独立开关（事件自己的 A/B/C/D 开关）：selfSwitches._data 是
+    # {"mapId eventId letter": bool}，控制单个事件的分支。
+    ss = c.get("selfSwitches")
+    ss_data = ss.get("_data") if isinstance(ss, dict) else None
+    if isinstance(ss_data, dict):
+        for key, value in ss_data.items():
+            if not isinstance(value, bool):
+                continue
+            out.append(RpgField(f"selfswitch:{key}", "selfswitch", f"独立开关 {key}", value,
+                                (Seg("key", "selfSwitches"), Seg("key", "_data"), Seg("key", key)),
+                                kind="bool", meaning="某个事件专属的开关（地图号 事件号 A/B/C/D）",
+                                advice="只在对应事件上生效；不确定时先在游戏里触发一次再对照",
+                                tier="normal"))
+
+    # 玩家位置 / 移动速度 / 步数：常用于跳过卡关或快速移动。
+    player = c.get("player")
+    if isinstance(player, dict):
+        for attr, cn, advice in (
+            ("_mapId", "地图编号", "换地图前先确认目标地图存在，否则可能卡住"),
+            ("_x", "所在 X 坐标", "改成目标地图内的坐标；太大可能出界"),
+            ("_y", "所在 Y 坐标", "改成目标地图内的坐标；太大可能出界"),
+            ("_moveSpeed", "移动速度", "原版通常 4~6，别超过 8 以免穿模"),
+        ):
+            src = player if attr == "_mapId" else (player.get("map") if False else player)
+            value = src.get(attr)
+            if isinstance(value, (int, float)):
+                out.append(RpgField(f"player:{attr}", "position", f"玩家 · {cn}", value,
+                                    (Seg("key", "player"), Seg("key", attr)),
+                                    meaning="角色当前所在地图 / 坐标 / 移动速度",
+                                    advice=advice, tier="normal"))
+    map_info = c.get("map")
+    if isinstance(map_info, dict) and isinstance(map_info.get("_mapId"), (int, float)):
+        out.append(RpgField("player:currentMap", "position", "当前地图编号",
+                            map_info["_mapId"], (Seg("key", "map"), Seg("key", "_mapId")),
+                            meaning="存档所在的地图，和坐标一起决定读档位置",
+                            advice="改地图编号后建议同步改坐标，避免落在墙里",
+                            tier="normal"))
+    if isinstance(party, dict) and isinstance(party.get("_steps"), (int, float)):
+        out.append(RpgField("party:steps", "position", "行走步数", party["_steps"],
+                            (Seg("key", "party"), Seg("key", "_steps")),
+                            meaning="游戏记录的步数，某些剧情 / 成就按它触发",
+                            advice="一般不用改；改大可能触发按步数计算的事件",
+                            tier="normal"))
+
+    # 系统开关：菜单 / 遇敌 / 队形 / 存档允许。
+    system = c.get("system")
+    if isinstance(system, dict):
+        for attr, cn, meaning in (
+            ("_menuEnabled", "允许菜单", "是否可打开游戏菜单"),
+            ("_encounterEnabled", "允许遇敌", "关闭后走路不会触发随机战斗"),
+            ("_formationEnabled", "允许队形", "是否可调整队伍排列"),
+            ("_saveEnabled", "允许存档", "关闭后游戏内无法存档"),
+        ):
+            if isinstance(system.get(attr), bool):
+                out.append(RpgField(f"system:{attr}", "system", f"系统 · {cn}", system[attr],
+                                    (Seg("key", "system"), Seg("key", attr)), kind="bool",
+                                    meaning=meaning,
+                                    advice="关掉遇敌可安心跑图；关掉存档前记得手动备份",
+                                    tier="normal"))
+
     out += _fields_inventory_js(party, db)
     return out
 
@@ -497,10 +641,12 @@ def apply_edits(save: RpgSave, edits: dict[str, object]) -> tuple[bool, str]:
             fld = by_key.get(key)
             if not fld:
                 return False, f"未知字段 {key}"
-            if fld.kind == "bool":
-                value = bool(raw)
-            elif isinstance(fld.value, bool):
-                value = bool(raw)
+            if fld.kind == "bool" or isinstance(fld.value, bool):
+                # bool("false") 恒为 True，必须按字符串语义解析
+                if isinstance(raw, str):
+                    value = raw.strip().lower() in ("true", "1", "yes", "on", "是", "开")
+                else:
+                    value = bool(raw)
             elif isinstance(fld.value, float):
                 value = float(raw)
             else:

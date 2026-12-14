@@ -14,6 +14,7 @@ DEFAULTS = {
     "scan_save_locations": True,
     "max_candidates": 240,
     "auto_check_update": True,
+    "show_all_processes": False,   # 进程选择默认隐藏系统/常见非游戏程序
     "recent": [],
     "recipes_dir": os.path.join(CONFIG_DIR, "recipes"),
 }

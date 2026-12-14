@@ -12,7 +12,7 @@ import os
 import time
 
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileIconProvider,
                                QFormLayout, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QProgressBar,
@@ -104,7 +104,6 @@ class ValueEditDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(360)
         c = palette(dark)
-        self.setStyleSheet(f"QDialog {{ background: {c['root']}; color: {c['text']}; }}")
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 18, 20, 16)
         v.setSpacing(12)
@@ -229,6 +228,7 @@ class MemoryPage(QWidget):
         self.task: MemTask | None = None
         self.history: list[dict] = []
         self.hint_name = ""
+        self.scan_round = 0          # 累计扫描轮次，给用户明确的收敛反馈
         self._icon_provider = QFileIconProvider()
 
         outer = QVBoxLayout(self)
@@ -236,7 +236,8 @@ class MemoryPage(QWidget):
         scroll = QScrollAreaCompat(self)
         outer.addWidget(scroll)
         content = QWidget()
-        content.setStyleSheet("background: transparent;")
+        content.setObjectName("PageContent")
+        scroll.setObjectName("PageScroll")
         scroll.setWidget(content)
         root = QVBoxLayout(content)
         root.setContentsMargins(30, 24, 30, 22)
@@ -285,6 +286,7 @@ class MemoryPage(QWidget):
         sr.addWidget(label("② 扫描设置", "h2"), 1)
         self.undo_btn = button("撤销扫描", "refresh")
         self.undo_btn.setEnabled(False)
+        self.undo_btn.setToolTip("回到上一次扫描前的候选列表；最多保留 12 步历史")
         self.undo_btn.clicked.connect(lambda: self._undo())
         sr.addWidget(self.undo_btn)
         self.reset_btn = button("重置")
@@ -300,8 +302,10 @@ class MemoryPage(QWidget):
         g.addWidget(QLabel("数值"), 0, 0)
         self.value_in = QLineEdit()
         self.value_in.setPlaceholderText("游戏里当前显示的数值，例如 50")
+        self.value_in.setToolTip("填游戏画面上看到的数字，不是内存里的原始值；勾选「十六进制」可按 0x 输入")
         g.addWidget(self.value_in, 0, 1)
         self.hex_box = QCheckBox("十六进制")
+        self.hex_box.setToolTip("勾选后上面填的数值按十六进制解析，例如 0x64 等于十进制 100")
         g.addWidget(self.hex_box, 0, 2)
         self.value2_lbl = QLabel("到")
         self.value2_lbl.setVisible(False)
@@ -316,6 +320,8 @@ class MemoryPage(QWidget):
         for text, key, next_only in mem.SCAN_OPS:
             self.op_box.addItem(text + (" · 再次扫描" if next_only else ""), key)
         self.op_box.setMinimumWidth(150)
+        self.op_box.setToolTip(
+            "精确数值：填游戏里显示的值。未知初始值：不填数值，之后让数值变化再用「减少了/改变了」逐步收敛。")
         self.op_box.currentIndexChanged.connect(lambda _: self._on_op_changed())
         g.addWidget(self.op_box, 1, 1)
         g.addWidget(QLabel("数值类型"), 1, 2)
@@ -325,13 +331,23 @@ class MemoryPage(QWidget):
                     "int16", "uint16", "byte", "ubyte"):
             self.type_box.addItem(mem.VALUE_TYPES[key][0], key)
         self.type_box.setMinimumWidth(180)
+        self.type_box.setToolTip("金币 / 阳光 / 生命多为「4 字节整数」；拿不准就选「所有类型」一起扫")
         g.addWidget(self.type_box, 1, 3, 1, 2)
 
         g.addWidget(QLabel("数值处理"), 2, 0)
         self.transform_box = NoWheelComboBox()
+        group_font = QFont()
+        group_font.setPointSize(9)
+        group_font.setWeight(QFont.DemiBold)
         for group_name, items in TRANSFORM_GROUPS:
             if self.transform_box.count():
-                self.transform_box.insertSeparator(self.transform_box.count())
+                # 不用系统分隔线（颜色不跟随主题），改成分组标题：不可选、走主题色
+                gi = self.transform_box.count()
+                self.transform_box.addItem(f"  {group_name}")
+                self.transform_box.setItemData(gi, group_font, Qt.FontRole)
+                gitem = self.transform_box.model().item(gi)
+                if gitem is not None:
+                    gitem.setEnabled(False)
             for key, short in items:
                 idx = self.transform_box.count()
                 self.transform_box.addItem(short, key)
@@ -356,8 +372,10 @@ class MemoryPage(QWidget):
         g.addWidget(self.key_hint, 3, 2, 1, 3)
 
         self.first_btn = button("首次扫描", "search", "primary")
+        self.first_btn.setToolTip("在整个进程里按当前条件找一遍候选；每次开始新一轮都点它")
         self.first_btn.clicked.connect(lambda: self._start("first"))
         self.next_btn = button("再次扫描", "refresh")
+        self.next_btn.setToolTip("只在上次候选里继续筛；可在游戏里改变数值后反复点击，逐步缩小范围")
         self.next_btn.clicked.connect(lambda: self._start("next"))
         action_row = QHBoxLayout()
         action_row.setSpacing(9)
@@ -377,12 +395,17 @@ class MemoryPage(QWidget):
         og.setVerticalSpacing(8)
         self.writable = QCheckBox("可写")
         self.writable.setChecked(True)
+        self.writable.setToolTip("只扫描可写内存；数值类数据基本都在这里，建议保持勾选")
         self.executable = QCheckBox("可执行")
+        self.executable.setToolTip("连代码段一起扫描，通常不需要，会让结果变多")
         self.cow = QCheckBox("写时拷贝")
+        self.cow.setToolTip("包含写时拷贝的私有内存；某些游戏的数值在这里，默认关闭")
         self.fast = QCheckBox("快速扫描")
         self.fast.setChecked(True)
+        self.fast.setToolTip("按下面的对齐值跳着扫，快很多；找不到时取消勾选改为逐字节扫描")
         self.fast.stateChanged.connect(lambda _: self._on_fast_changed())
         self.pause_game = QCheckBox("扫描时暂停游戏")
+        self.pause_game.setToolTip("扫描期间短暂挂起游戏线程，避免数值边扫边变导致漏掉；游戏会短暂无响应")
         og.addWidget(self.writable, 0, 0)
         og.addWidget(self.executable, 0, 1)
         og.addWidget(self.cow, 0, 2)
@@ -444,6 +467,7 @@ class MemoryPage(QWidget):
         self.write_in.setMaximumWidth(210)
         wr.addWidget(self.write_in)
         self.write_btn = button("写入选中行", "check", "primary")
+        self.write_btn.setToolTip("把上面的数值写入当前选中的地址；写入前会短暂挂起（若已勾选）")
         self.write_btn.clicked.connect(lambda: self._apply(False))
         wr.addWidget(self.write_btn)
         self.write_all_btn = button("写入全部候选", "edit")
@@ -451,11 +475,13 @@ class MemoryPage(QWidget):
         self.write_all_btn.clicked.connect(lambda: self._apply(True))
         wr.addWidget(self.write_all_btn)
         self.check_btn = button("检查是否被改回", "refresh")
+        self.check_btn.setToolTip("对比已写入地址与刚写入的值，找出被游戏自动改回的地址")
         self.check_btn.clicked.connect(self._check_reverted)
         wr.addWidget(self.check_btn)
         wr.addStretch(1)
         wr2 = rc.row(7)
         self.freeze_box = QCheckBox("锁定（持续写回）")
+        self.freeze_box.setToolTip("按下面的频率反复写回，防止数值被游戏改回；关闭游戏前记得取消")
         self.freeze_box.stateChanged.connect(self._on_freeze)
         wr2.addWidget(self.freeze_box)
         wr2.addWidget(QLabel("写回频率"))
@@ -602,7 +628,8 @@ class MemoryPage(QWidget):
         self.hint_name = (exe_name or "").split("/")[-1].split("\\")[-1].lower()
 
     def _open_picker(self):
-        d = ProcessPickerDialog(self, bool(self.cfg.get("dark", False)), self.hint_name)
+        d = ProcessPickerDialog(self, bool(self.cfg.get("dark", False)), self.hint_name,
+                                show_all=bool(self.cfg.get("show_all_processes", False)))
         if d.exec() != ProcessPickerDialog.Accepted or not d.selected:
             return
         p = d.selected
@@ -668,10 +695,12 @@ class MemoryPage(QWidget):
         self.result_transforms = state.get("transforms", {})
         self.baseline = state["baseline"]
         self.truncated = False
+        self.scan_round = max(0, self.scan_round - 1)
         self.undo_btn.setEnabled(bool(self.history))
-        self.count_tag.setText(f"{len(self.addresses):,} 个候选")
+        self.count_tag.setText(f"{len(self.addresses):,} 个候选 · 第 {self.scan_round} 轮")
         self._fill_results()
-        self.progress_lbl.setText(f"已撤销上一次扫描，回到 {len(self.addresses):,} 个候选")
+        self.progress_lbl.setText(f"已撤销上一次扫描，回到第 {self.scan_round} 轮的 "
+                                  f"{len(self.addresses):,} 个候选")
 
     def _reset(self, keep=False):
         self.addresses = []
@@ -685,6 +714,7 @@ class MemoryPage(QWidget):
         self.history.clear()
         self.undo_btn.setEnabled(False)
         self.result_table.setRowCount(0)
+        self.scan_round = 0
         self.count_tag.setText("0 个候选")
         self.progress.setValue(0)
         self.truncated = False
@@ -733,7 +763,15 @@ class MemoryPage(QWidget):
         is_unknown = op == "unknown"
         self.value_in.setDisabled(is_unknown)
         self.hex_box.setDisabled(is_unknown)
-        self.first_btn.setText("按此条件再次扫描" if op in NEXT_ONLY else "首次扫描")
+        # 两个按钮职责固定：左侧永远是「首次扫描」，右侧永远是「再次扫描」。
+        # 之前把左侧文案也改成「按此条件再次扫描」，但它内部仍走首次扫描逻辑，
+        # 用户点了会被弹窗拒绝，误以为只能扫一次。
+        self.first_btn.setText("首次扫描")
+        self.next_btn.setText("按此条件再次扫描" if op in NEXT_ONLY else "再次扫描")
+        self.next_btn.setToolTip(
+            "保留当前候选，用新的数值/变化条件继续筛选；可以反复点击，每轮候选会更少"
+            if op in NEXT_ONLY else
+            "保留当前候选，按新填入的数值继续筛选；可以反复点击逐步收敛")
 
     def _op(self) -> str:
         return self.op_box.currentData()
@@ -787,10 +825,14 @@ class MemoryPage(QWidget):
             # 未知初值之后的下一轮就是「值发生变化」
             op = "changed"
         if mode == "first" and op in NEXT_ONLY:
-            QMessageBox.information(self, "扫描类型",
-                                    "「增加了 / 减少了 / 改变 / 未改变」需要上一次扫描的基准值。"
-                                    "请先做一次「精确数值」或「未知初始值」扫描。")
-            return
+            # 首次扫描没有基准值：自动切回精确数值继续，而不是弹窗把用户挡回去。
+            i = self.op_box.findData("eq")
+            if i >= 0:
+                self.op_box.setCurrentIndex(i)
+            op = "eq"
+            self.progress_lbl.setText(
+                "「增加/减少/变化」需要上一轮基准值，已自动切回「精确数值」开始首扫；"
+                "之后在游戏里改变数值，用右侧「再次扫描」反复收敛。")
         if mode == "next" and not self.addresses:
             QMessageBox.information(self, "没有候选", "请先做一次首次扫描")
             return
@@ -856,15 +898,15 @@ class MemoryPage(QWidget):
         self.progress_lbl.setText("扫描失败：" + msg)
 
     def _on_done(self, data: dict):
-        self._set_busy(False)
         self.addresses = data["addrs"]
         self.result_types = data["types"]
         self.result_transforms = data.get("transforms", {})
         self.baseline = data["baseline"]
         self.truncated = data["truncated"]
         self.revert_count = 0
+        self.scan_round += 1
         n = len(self.addresses)
-        self.count_tag.setText(f"{n:,} 个候选")
+        self.count_tag.setText(f"{n:,} 个候选 · 第 {self.scan_round} 轮")
         self._fill_results()
         extra = "（已达上限，请改变数值后再次扫描）" if self.truncated else ""
         how = ""
@@ -875,13 +917,19 @@ class MemoryPage(QWidget):
             how = "；命中处理：" + "、".join(
                 f"{TRANSFORM_SHORT.get(k, k)} {v}" for k, v in
                 sorted(tally.items(), key=lambda kv: -kv[1])[:4])
+        rnd = f"第 {self.scan_round} 轮 · "
         if n == 0:
-            self.progress_lbl.setText("没有匹配的候选。检查数值类型（金币通常是 4 字节整数），"
+            self.progress_lbl.setText(rnd + "没有匹配的候选。检查数值类型（金币通常是 4 字节整数），"
                                       "或换「未知初始值」扫描后让数值变化再筛；也可以把"
                                       "「数值处理」切成「自动尝试常见处理」。" + extra)
         else:
-            self.progress_lbl.setText(f"找到 {n:,} 个候选。{extra}{how} 常见做法：在游戏里花掉一点金币 / "
-                                      "让数值变化，填新值点「再次扫描」，直到只剩几个地址。")
+            if self._op() in NEXT_ONLY:
+                guide = ("数值再变化时直接再点「按此条件再次扫描」，无需重新输入，"
+                         "可反复多轮逐步收敛到几个地址；点错了可用「撤销扫描」回退。")
+            else:
+                guide = ("在游戏里让数值变化（如花掉一点金币），填新值点「再次扫描」，"
+                         "可反复多轮，直到只剩几个地址；点错了可用「撤销扫描」回退。")
+            self.progress_lbl.setText(rnd + f"找到 {n:,} 个候选。{extra}{how} " + guide)
         if data.get("cancelled"):
             self.progress_lbl.setText("扫描已中止，当前显示的是已找到的部分候选")
 
@@ -1233,7 +1281,7 @@ class MemoryPage(QWidget):
         self.result_transforms[addr] = key
         values = self.session.read_values_mixed([addr], {addr: typ})
         self.baseline[addr] = values.get(addr)
-        self.count_tag.setText(f"{len(self.addresses):,} 个候选")
+        self.count_tag.setText(f"{len(self.addresses):,} 个候选 · 第 {self.scan_round} 轮")
         self._fill_results()
         for row in range(self.result_table.rowCount()):
             it = self.result_table.item(row, 0)
@@ -1431,7 +1479,7 @@ class QScrollAreaCompat(QWidget):
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._scroll.setFrameShape(QScrollArea.NoFrame)
-        self._scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self._scroll.setObjectName("PageScroll")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self._scroll)

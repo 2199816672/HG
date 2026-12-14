@@ -453,6 +453,55 @@ def _handle_error(prefix: str) -> MemoryError_:
     return MemoryError_(f"{prefix}（Windows 错误 {code}，可能是权限不足或进程已退出）")
 
 
+# 进程列表默认降噪：这些是明显的系统组件 / 后台服务 / 日常软件，几乎不可能是单机游戏本体。
+# 仅影响「显示」，不影响手动输入 PID；经验不足时可到设置里打开「显示全部程序」。
+_NON_GAME_NAMES: frozenset[str] = frozenset({
+    # Windows 系统进程
+    "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe",
+    "services.exe", "lsass.exe", "lsaiso.exe", "svchost.exe", "dwm.exe",
+    "fontdrvhost.exe", "audiodg.exe", "conhost.exe", "sihost.exe", "ctfmon.exe",
+    "taskhostw.exe", "taskhost.exe", "runtimebroker.exe", "searchhost.exe",
+    "searchindexer.exe", "searchapp.exe", "searchfilterhost.exe", "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe", "applicationframehost.exe", "textinputhost.exe",
+    "lockapp.exe", "logonui.exe", "consent.exe", "spoolsv.exe", "msmpeng.exe",
+    "securityhealthservice.exe", "smartscreen.exe", "officeclicktorun.exe",
+    "compattelemetry.exe", "schedsqm.exe", "wudfhost.exe", "wlanext.exe",
+    "unsecapp.exe", "wmiprvse.exe", "dllhost.exe", "rundll32.exe", "verclsid.exe",
+    "wscript.exe", "cscript.exe", "powershell.exe", "pwsh.exe", "cmd.exe",
+    "windowsterminal.exe", "openconsole.exe", "git.exe", "bash.exe", "sh.exe",
+    "explorer.exe", "taskmgr.exe", "notepad.exe", "regedit.exe", "mmc.exe",
+    # 常见浏览器 / 通讯 / 开发工具
+    "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe",
+    "iexplore.exe", "chromium.exe", "360chrome.exe", "qqbrowser.exe",
+    "sogouexplorer.exe", "wechat.exe", "weixin.exe", "qq.exe", "wxwork.exe",
+    "dingtalk.exe", "feishu.exe", "lark.exe", "telegram.exe", "discord.exe",
+    "slack.exe", "skype.exe", "teams.exe", "outlook.exe", "thunderbird.exe",
+    "code.exe", "devenv.exe", "pycharm64.exe", "idea64.exe", "eclipse.exe",
+    "notepad++.exe", "sublime_text.exe", "atom.exe", "cursor.exe", "python.exe",
+    "pythonw.exe", "node.exe", "wps.exe", "et.exe", "wpp.exe", "winword.exe",
+    "excel.exe", "powerpnt.exe", "acrobat.exe", "acrord32.exe", "vlc.exe",
+    "potplayer.exe", "qqmusic.exe", "neteasecloudmusic.exe", "studio.exe",
+    "obs64.exe", "photoshop.exe", "illustrator.exe",
+})
+
+
+def looks_like_non_game(name: str, path: str = "", title: str = "") -> bool:
+    """判断一个进程是否「明显不是游戏」。只用于列表默认隐藏，不影响手动选择。
+
+    游戏本体可能在系统目录外却叫常见名字（例如某些启动器），因此这里只做保守过滤：
+    命中已知名单，或路径位于 Windows 系统目录，才隐藏。
+    """
+    n = (name or "").strip().lower()
+    if n in _NON_GAME_NAMES:
+        return True
+    p = (path or "").replace("/", "\\").lower()
+    if p:
+        # C:\Windows\... 与 C:\ProgramData\... 下的基本都是系统/服务组件
+        if "\\windows\\" in p or p.startswith("c:\\windows"):
+            return True
+    return False
+
+
 def list_processes(limit: int = 800) -> list[ProcessInfo]:
     """列出本机进程（不附加、不读取其内存）。"""
     if not IS_WINDOWS:

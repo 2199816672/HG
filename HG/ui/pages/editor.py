@@ -6,7 +6,7 @@ from collections import defaultdict
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDoubleSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QDialog,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QSplitter,
                                QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
@@ -16,8 +16,8 @@ from ...core.models import Edit, Field, FieldKind, ParsedFile, coerce_value
 from ...core.recipes import CATEGORIES, label_of
 from ...core.writers import apply_edits
 from ..theme import palette
-from ..widgets.common import (Card, ModernTable, NoWheelComboBox, button,
-                              hline, icon, label, tag)
+from ..widgets.common import (Card, ModernTable, NoWheelComboBox,
+                              NoWheelDoubleSpinBox, button, hline, icon, label, tag)
 
 MAX_ROWS = 6000
 
@@ -28,7 +28,6 @@ class AddEntryDialog(QDialog):
         self.setWindowTitle("新增条目")
         self.setMinimumWidth(420)
         c = palette()
-        self.setStyleSheet(f"QDialog {{ background: {c['root']}; }} QLabel {{ color: {c['text']}; }}")
         f = QFormLayout(self)
         f.setContentsMargins(22, 22, 22, 18)
         f.setSpacing(12)
@@ -163,7 +162,7 @@ class EditorPage(QWidget):
         ops = Card(padding=10)
         r2 = ops.row(9)
         r2.addWidget(label("批量护肝", "h3"))
-        self.factor = QDoubleSpinBox()
+        self.factor = NoWheelDoubleSpinBox()
         self.factor.setRange(0, 1000000)
         self.factor.setDecimals(2)
         self.factor.setValue(10)

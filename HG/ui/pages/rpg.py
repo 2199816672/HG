@@ -21,7 +21,98 @@ from ..widgets.common import (Card, ModernTable, NoWheelComboBox, button,
                               hline, label, muted, tag)
 
 CATEGORIES = [("全部", "all"), ("金币", "gold"), ("角色", "actor"),
-              ("变量", "variable"), ("开关", "switch"), ("背包", "item")]
+              ("装备", "equip"), ("变量", "variable"), ("开关", "switch"),
+              ("背包", "item"), ("位置", "position"), ("系统", "system"),
+              ("独立开关", "selfswitch")]
+
+_ITEM_CATS = [("item", "物品"), ("weapon", "武器"), ("armor", "防具")]
+
+
+class AddItemDialog(QDialog):
+    """从数据库全量条目里搜索并添加物品 / 装备。"""
+
+    def __init__(self, parent, db: "rpg.RpgDatabase", have: set, dark: bool = False):
+        super().__init__(parent)
+        self.setWindowTitle("添加物品 / 装备")
+        self.resize(520, 560)
+        self.chosen: tuple[str, int, int] | None = None
+        self._db = db
+        self._have = have
+        self._rows: list[tuple[str, int, str]] = []
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(18, 16, 18, 16)
+        v.setSpacing(10)
+        top = QHBoxLayout()
+        self.cat = NoWheelComboBox()
+        for key, label in _ITEM_CATS:
+            self.cat.addItem(label, key)
+        self.cat.currentIndexChanged.connect(lambda _: self._rebuild())
+        top.addWidget(self.cat)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("输入名称或编号搜索，例如 药、剑、101")
+        self.search.textChanged.connect(lambda _: self._rebuild())
+        top.addWidget(self.search, 1)
+        v.addLayout(top)
+
+        from ..widgets.common import ModernTable
+        self.table = ModernTable(headers=["编号", "名称", "状态"])
+        self.table.set_column_ratios([0.18, 0.62, 0.20])
+        self.table.itemSelectionChanged.connect(self._sync_ok)
+        v.addWidget(self.table, 1)
+
+        bottom = QHBoxLayout()
+        from ..widgets.common import NoWheelSpinBox, label as make_label
+        bottom.addWidget(make_label("数量", "muted"))
+        self.count = NoWheelSpinBox()
+        self.count.setRange(1, 999999)
+        self.count.setValue(1)
+        bottom.addWidget(self.count)
+        bottom.addStretch(1)
+        self.cancel = button("取消")
+        self.cancel.clicked.connect(self.reject)
+        self.ok = button("加入草稿", icon_name="plus", variant="primary")
+        self.ok.clicked.connect(self._accept)
+        bottom.addWidget(self.cancel)
+        bottom.addWidget(self.ok)
+        v.addLayout(bottom)
+        self._rebuild()
+
+    def _source(self) -> dict[int, str]:
+        key = self.cat.currentData()
+        return {"item": self._db.items, "weapon": self._db.weapons,
+                "armor": self._db.armors}.get(key, {})
+
+    def _rebuild(self):
+        q = (self.search.text() or "").strip().lower()
+        category = self.cat.currentData()
+        self._rows = []
+        for item_id, name in sorted(self._source().items()):
+            if q and q not in str(item_id) and q not in name.lower():
+                continue
+            self._rows.append((category, item_id, name))
+        c = palette()
+        self.table.setRowCount(len(self._rows))
+        for i, (_, item_id, name) in enumerate(self._rows):
+            status = "背包已有" if (category, item_id) in self._have else "可添加"
+            for j, txt in enumerate((str(item_id), name, status)):
+                it = QTableWidgetItem(txt)
+                it.setToolTip(txt)
+                it.setForeground(QColor(c["primary_deep"] if j == 1 else
+                                        c["muted"] if j == 2 else c["text"]))
+                self.table.setItem(i, j, it)
+        self._sync_ok()
+
+    def _sync_ok(self):
+        self.ok.setEnabled(bool(self.table.selectedIndexes()))
+
+    def _accept(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return
+        category, item_id, _ = self._rows[rows[0].row()]
+        self.chosen = (category, item_id, self.count.value())
+        self.accept()
 
 
 class RpgPage(QWidget):
@@ -43,10 +134,10 @@ class RpgPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.setObjectName("PageScroll")
         outer.addWidget(scroll)
         content = QWidget()
-        content.setStyleSheet("background: transparent;")
+        content.setObjectName("PageContent")
         scroll.setWidget(content)
         v = QVBoxLayout(content)
         v.setContentsMargins(30, 24, 30, 22)
@@ -95,9 +186,13 @@ class RpgPage(QWidget):
         self.cat_box.currentIndexChanged.connect(lambda _: self._fill_fields())
         fr.addWidget(self.cat_box)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("搜索名称 / 编号，例如 金币、变量 3、勇者")
+        self.search.setPlaceholderText("搜索名称 / 编号，例如 所持金、金币、变量 3、勇者")
         self.search.textChanged.connect(lambda _: self._fill_fields())
         fr.addWidget(self.search, 1)
+        # 常用快捷搜索：游戏把钱存在命名变量里时，一键就能筛出来
+        quick = button("找金币", "zap", tip="按名称筛选金币 / 金钱 / 所持金相关字段")
+        quick.clicked.connect(lambda: self._quick_search("金币 金钱 所持"))
+        fr.addWidget(quick)
         self.recommended = QCheckBox("只看推荐")
         self.recommended.setChecked(True)
         self.recommended.stateChanged.connect(lambda _: self._fill_fields())
@@ -117,6 +212,8 @@ class RpgPage(QWidget):
         self.status = muted("双击「新值」列直接填写，最后点「应用到存档」；写入前自动备份。")
         self.status.setWordWrap(True)
         ar.addWidget(self.status, 1)
+        self.draft_tag = tag("草稿 0", "muted")
+        ar.addWidget(self.draft_tag)
         self.apply_btn = button("应用到存档", "check", "primary")
         self.apply_btn.clicked.connect(lambda: self._apply())
         ar.addWidget(self.apply_btn)
@@ -177,6 +274,7 @@ class RpgPage(QWidget):
             self.status.setText(f"存档读取失败：{e}")
             return
         self.drafts.clear()
+        self._sync_draft_tag()
         self._fill_fields()
         self.status.setText(f"已读取 {os.path.basename(path)} · {len(self.save.fields)} 个可编辑项；"
                             "「新值」列可改，写入前自动备份并回读校验。")
@@ -193,7 +291,12 @@ class RpgPage(QWidget):
                 continue
             if self.recommended.isChecked() and f.tier != "recommended":
                 continue
-            if q and q not in f.name.lower() and q not in f.key.lower():
+            terms = getattr(self, "_quick_terms", [])
+            if terms:
+                hay = f.name.lower()
+                if not any(t in hay for t in terms):
+                    continue
+            elif q and q not in f.name.lower() and q not in f.key.lower():
                 continue
             out.append(f)
         return out
@@ -225,45 +328,60 @@ class RpgPage(QWidget):
         if not self.rows:
             self.status.setText("没有匹配项。取消「只看推荐」或换个分类 / 关键词试试。")
 
+    def _quick_search(self, words: str):
+        """一键筛选常用关键词（空格分隔，命中任一即显示）。"""
+        self.cat_box.setCurrentIndex(0)
+        self.recommended.setChecked(False)
+        self.search.setText("")
+        self._quick_terms = [w for w in words.split() if w]
+        self._fill_fields()
+        self._quick_terms = []
+
     def _on_cell_changed(self, item):
         if self._filling or item.column() != 3:
             return
         key = item.data(Qt.UserRole)
         if key:
             self.drafts[key] = item.text()
+            self._sync_draft_tag()
+
+    def _sync_draft_tag(self):
+        n = len(self.drafts)
+        self.draft_tag.setText(f"草稿 {n}")
+        self.draft_tag.setProperty("tone", "amber" if n else "muted")
+        self.draft_tag.style().polish(self.draft_tag)
 
     # ---------------------------------------------------------------- add/apply
     def _add_item(self):
         if not self.save or not self.db:
-            QMessageBox.information(self, "无法添加", "请先读取一个存档，并确保数据库名称可读")
+            QMessageBox.information(self, "无法添加", "请先读取一个存档")
             return
-        cats = [("item", "物品"), ("weapon", "武器"), ("armor", "防具")]
-        names = {"item": self.db.items, "weapon": self.db.weapons, "armor": self.db.armors}
-        cat, ok = QInputDialog.getItem(self, "添加物品", "类别", [x[1] for x in cats], 0, False)
-        if not ok:
+        dlg = AddItemDialog(self, self.db, self._all_items_in_save(), self.cfg.get("dark", False))
+        if dlg.exec() != QDialog.Accepted or dlg.chosen is None:
             return
-        key = next(k for k, label_ in cats if label_ == cat)
-        source = {"item": self.db.items, "weapon": self.db.weapons,
-                  "armor": self.db.armors}[key]
-        if not source:
-            QMessageBox.information(self, "没有可用条目", "数据库里没读到这类物品名称，无法按名称添加")
+        category, item_id, count = dlg.chosen
+        fkey = rpg.add_item_field(self.save, category, item_id, self.db)
+        if not fkey:
+            QMessageBox.warning(self, "添加失败", "没能把这个条目加入草稿")
             return
-        item, ok = QInputDialog.getItem(self, "添加物品", "选择条目",
-                                        [f"{i} · {n}" for i, n in sorted(source.items())][:500],
-                                        0, False)
-        if not ok:
-            return
-        item_id = int(item.split(" · ", 1)[0])
-        count, ok = QInputDialog.getInt(self, "添加物品", "数量", 1, 0, 999999)
-        if not ok:
-            return
-        fkey = rpg.add_item_field(self.save, key, item_id, self.db or rpg.RpgDatabase())
-        if fkey:
-            self.drafts[fkey] = str(count)
-            self.recommended.setChecked(False)
-            self.cat_box.setCurrentIndex(0)
-            self._fill_fields()
-            self.status.setText(f"已加入草稿：{source.get(item_id, item_id)} × {count}，点「应用到存档」生效")
+        self.drafts[fkey] = str(count)
+        self.recommended.setChecked(False)
+        self.cat_box.setCurrentIndex(0)
+        self._fill_fields()
+        label = (self.db.items if category == "item" else
+                 self.db.weapons if category == "weapon" else self.db.armors).get(item_id, item_id)
+        self.status.setText(f"已加入草稿：{label} × {count}，点「应用到存档」生效")
+
+    def _all_items_in_save(self) -> set[tuple[str, int]]:
+        """背包里已有的条目，对话框里标注「已有」，避免重复添加。"""
+        have: set[tuple[str, int]] = set()
+        for f in self.save.fields if self.save else []:
+            if f.category in ("item", "weapon", "armor"):
+                try:
+                    have.add((f.category, int(f.key.rsplit(":", 1)[-1])))
+                except ValueError:
+                    pass
+        return have
 
     def _apply(self):
         if not self.save or not self.drafts:
@@ -294,6 +412,7 @@ class RpgPage(QWidget):
         ok, msg = rpg.apply_edits(self.save, dict(self.drafts))
         if ok:
             self.drafts.clear()
+            self._sync_draft_tag()
             self._fill_fields()
         self.status.setText(msg + ("；已创建备份，可在「备份还原」页恢复。" if ok else "；原文件未改动。"))
         (QMessageBox.information if ok else QMessageBox.warning)(self, "应用结果", msg)

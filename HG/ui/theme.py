@@ -26,6 +26,8 @@ LIGHT = {
     "table_alt": "#FAFCFE",
     "selection": "#D8EEFA",
     "titlebar": "#F3FAFD",
+    "on_primary": "#16384A",       # 浅色马卡龙渐变上的文字，保证对比度
+    "on_primary_soft": "#16384A",  # 亮蓝选中项上的文字
 }
 
 DARK = {
@@ -53,6 +55,8 @@ DARK = {
     "table_alt": "#1C2637",
     "selection": "#2A4A61",
     "titlebar": "#1A2433",
+    "on_primary": "#FFFFFF",       # 深色渐变上的文字
+    "on_primary_soft": "#12202C",
 }
 
 ACCENT_GRADIENT = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7EC9EE, stop:0.5 #A6DEB6, stop:1 #C7B4F0)"
@@ -80,12 +84,26 @@ QWidget {{ color: {c['text']}; font-size: 13px; }}
 QToolTip {{ background: {c['card']}; color: {c['text']}; border: 1px solid {c['border']};
             border-radius: 8px; padding: 6px 9px; }}
 
-#RootCard {{ background: {c['root']}; border: 1px solid {c['border']}; border-radius: 16px; }}
+/* 设置页左侧分类导航：无表格边框，选中项左侧色条 + 柔和底色 */
+#SettingsNav {{ background: transparent; border: none; padding: 4px 0; }}
+#SettingsNav::item {{ background: transparent; color: {c['text_soft']};
+    border: none; border-left: 3px solid transparent; border-radius: 8px;
+    padding: 11px 10px; margin: 1px 4px; font-size: 13px; }}
+#SettingsNav::item:hover {{ background: {c['card2']}; color: {c['text']}; }}
+#SettingsNav::item:selected {{ background: {c['primary_soft']}; color: {c['primary_deep']};
+    border-left: 3px solid {c['primary']}; font-weight: 600; }}
+#SettingsStack {{ background: transparent; border: none; }}
+QWidget[pageScroll="true"], QScrollArea#PageScroll {{ background: transparent; border: none; }}
+
+#RootCard {{ background: {c['root']}; border: 1px solid {c['border_strong']}; border-radius: 16px; }}
 #TitleBar {{ background: {c['titlebar']}; border-top-left-radius: 15px; border-top-right-radius: 15px;
              border-bottom: 1px solid {c['border']}; }}
 #SideBar {{ background: {c['card2']}; border-right: 1px solid {c['border']};
             border-bottom-left-radius: 15px; }}
 #ContentArea {{ background: transparent; }}
+/* 滚动容器统一由全局样式接管，页面不再设局部样式表遮蔽全局选择器 */
+QScrollArea#PageScroll {{ background: transparent; border: none; }}
+QWidget#PageContent {{ background: transparent; }}
 
 QLabel {{ background: transparent; }}
 QLabel[role="title"] {{ font-size: 25px; font-weight: 600; color: {c['text']}; }}
@@ -106,9 +124,13 @@ QPushButton {{ background: {c['card']}; color: {c['text']}; border: 1px solid {c
 QPushButton:hover {{ background: {c['primary_soft']}; border-color: {c['primary']}; color: {c['primary_deep']}; }}
 QPushButton:pressed {{ background: {c['selection']}; }}
 QPushButton:disabled {{ color: {c['muted']}; background: {c['card2']}; border-color: {c['border']}; }}
-QPushButton[variant="primary"] {{ background: {grad}; color: #FFFFFF; border: none; font-weight: 600; }}
-QPushButton[variant="primary"]:hover {{ background: {grad}; color: #FFFFFF; padding: 8px 15px; }}
-QPushButton[variant="primary"]:disabled {{ background: {c['border']}; color: {c['muted']}; }}
+QPushButton[variant="primary"] {{ background: {grad}; color: {c['on_primary']};
+                                  border: none; font-weight: 600; }}
+QPushButton[variant="primary"]:hover {{ background: {grad}; color: {c['on_primary']};
+                                        padding: 8px 15px; }}
+QPushButton[variant="primary"]:pressed {{ background: {c['selection']}; color: {c['text']}; }}
+QPushButton[variant="primary"]:disabled {{ background: {c['card2']};
+                                           color: {c['muted']}; border: 1px solid {c['border']}; }}
 QPushButton[variant="danger"] {{ background: {c['coral_soft']}; color: {c['coral']};
                                  border: 1px solid {c['coral']}; }}
 QPushButton[variant="ghost"] {{ background: transparent; border: none; color: {c['text_soft']}; }}
@@ -130,19 +152,19 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
     border: 1px solid {c['primary']}; }}
 QLineEdit:disabled {{ background: {c['card2']}; color: {c['muted']}; }}
+/* 数字框的上下按钮不画系统黑块：隐藏按钮，保留键盘上下键与直接输入 */
+QSpinBox::up-button, QDoubleSpinBox::up-button,
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    width: 0px; height: 0px; border: none; background: transparent; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow,
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    width: 0px; height: 0px; image: none; border: none; }}
 QComboBox {{ combobox-popup: 1; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
+/* 弹层由 NoWheelComboBox 单独着色；这里只兜底，不画第二层边框 */
 QComboBox QAbstractItemView, QComboBox QListView {{
     background: {c['card']}; color: {c['text']};
-    border: 1px solid {c['border_strong']}; border-radius: 8px;
-    selection-background-color: {c['primary']}; selection-color: #FFFFFF;
-    padding: 4px; outline: none; }}
-QComboBox QAbstractItemView::item, QComboBox QListView::item {{
-    background: {c['card']}; color: {c['text']}; min-height: 26px; padding: 4px 8px; }}
-QComboBox QAbstractItemView::item:hover, QComboBox QListView::item:hover {{
-    background: {c['primary_soft']}; color: {c['primary_deep']}; }}
-QComboBox QAbstractItemView::item:selected, QComboBox QListView::item:selected {{
-    background: {c['primary']}; color: #FFFFFF; }}
+    border: none; padding: 0px; outline: none; }}
 
 QTableWidget, QTableView, QTreeWidget, QListWidget, QTreeView {{
     background: {c['card']}; color: {c['text']}; border: 1px solid {c['border']};

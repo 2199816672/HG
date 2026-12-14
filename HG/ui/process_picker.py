@@ -5,7 +5,7 @@ import os
 
 from PySide6.QtCore import Qt, QFileInfo
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileIconProvider,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDialog, QFileIconProvider,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout)
@@ -56,16 +56,18 @@ class _Icons:
 class ProcessPickerDialog(QDialog):
     """返回一个 mem.ProcessInfo（含 pid / name / path / title / hwnd）。"""
 
-    def __init__(self, parent=None, dark: bool = False, hint_name: str = ""):
+    def __init__(self, parent=None, dark: bool = False, hint_name: str = "",
+                 show_all: bool = False):
         super().__init__(parent)
         self.setWindowTitle("进程列表 · HG")
         self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint |
                             Qt.WindowCloseButtonHint)
         self.setStyleSheet(build_qss(dark))
-        self.resize(620, 560)
+        self.resize(680, 580)
         self.setMinimumSize(460, 380)
         self.dark = dark
         self.hint_name = (hint_name or "").lower()
+        self.show_all = bool(show_all)
         self.icons = _Icons(dark)
         self.selected: mem.ProcessInfo | None = None
         self._groups: dict[str, list[mem.ProcessInfo | mem.WindowInfo]] = {
@@ -82,8 +84,8 @@ class ProcessPickerDialog(QDialog):
         head.addWidget(self.hint)
         v.addLayout(head)
 
-        tip = QLabel("双击条目或点「打开」附加。带窗口标题的通常是游戏本体；"
-                     "金币等运行时数值只在进程运行时存在。")
+        tip = QLabel("双击条目或点「打开」附加。默认只列出可能是游戏的进程；"
+                     "找不到时勾选「显示全部程序」或手动输入 PID。")
         tip.setWordWrap(True)
         tip.setProperty("tone", "soft_small")
         v.addWidget(tip)
@@ -92,6 +94,14 @@ class ProcessPickerDialog(QDialog):
         self.filter.setPlaceholderText("输入进程名 / 窗口标题筛选，例如 PVZ")
         self.filter.textChanged.connect(self._refilter)
         v.addWidget(self.filter)
+
+        self.show_all_box = QCheckBox("显示全部程序（含系统进程与后台软件，一般不需要）")
+        self.show_all_box.setChecked(self.show_all)
+        self.show_all_box.setToolTip(
+            "默认隐藏系统服务、浏览器、办公与开发工具等明显不是游戏的进程。"
+            "游戏不在列表里时再勾选，可在设置里改默认值。")
+        self.show_all_box.stateChanged.connect(self._on_show_all)
+        v.addWidget(self.show_all_box)
 
         self.tabs = QTabWidget()
         self.tables: dict[str, QTableWidget] = {}
@@ -163,9 +173,19 @@ class ProcessPickerDialog(QDialog):
         self._refilter()
 
     # ----------------------------------------------------------------- filter
+    def _on_show_all(self, *_):
+        self.show_all = self.show_all_box.isChecked()
+        self._refilter()
+
     def _visible_rows(self, key: str):
         q = (self.filter.text() or "").strip().lower()
         rows = self._groups[key]
+        if not self.show_all:
+            rows = [r for r in rows
+                    if not mem.looks_like_non_game(
+                        getattr(r, "name", "") or "", getattr(r, "path", "") or "",
+                        getattr(r, "title", "") or "")
+                    or (getattr(r, "name", "") or "").lower() == self.hint_name]
         if q:
             rows = [r for r in rows if q in (getattr(r, "name", "") or "").lower()
                     or q in (getattr(r, "title", "") or "").lower()
@@ -203,7 +223,10 @@ class ProcessPickerDialog(QDialog):
                 tbl.setItem(i, 0, pid_item)
                 tbl.setItem(i, 1, name_item)
                 tbl.setItem(i, 2, title_item)
-        self.count_lbl.setText(f"共 {total} 项 · 应用程序 / 当前进程 / 视窗")
+        mode = "全部程序" if self.show_all else "已隐藏明显的非游戏程序"
+        if self.hint_name:
+            mode += " · 同名进程已置顶"
+        self.count_lbl.setText(f"共 {total} 项 · 应用程序 / 当前进程 / 视窗 · {mode}")
         self._select_default()
 
     def _select_default(self):
